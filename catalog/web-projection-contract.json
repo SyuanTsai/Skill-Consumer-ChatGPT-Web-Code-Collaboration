@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "host": "chatgpt-web-work",
+  "skillId": "write-copilot-implementation-prompt",
+  "historyAuthority": "git-commit-and-central-lock",
+  "projections": [
+    {
+      "name": "candidate-syp-223",
+      "centralCommit": "117fa5c3bfa57afcfa0c5e1cfe3dfcb517e8a002",
+      "sourceCommit": "5bdffd64a37210dd96a90452a4f8260a3522b661",
+      "uploadArtifactZipSha256": "ac07230513c0baf5c4db41b9f2e3f813dd65b23d40a53fe3ee01706f2e5e94fb",
+      "installedExportZipSha256": "a9b54bc181ae22421e072346fbe7aa3661c6822dc77f67d00135306e3e58ce80",
+      "installedExportContentSha256": "435493843e0d3f5c3d4c4027da1e351e025f3c7b8d646de9b64bb5319e294544",
+      "installedFiles": [
+        {
+          "path": "SKILL.md",
+          "bytes": 3312,
+          "sha256": "8216556d4913a41358a3f8645663be5a48ada16a7cd61942e25cfe61de1f35a3"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "bytes": 409,
+          "sha256": "dd5ab509200fe0234ef9951fe836f0c29c2ac8b1bab4c287c4ce1c150e1791dc"
+        },
+        {
+          "path": "assets/icon.svg",
+          "bytes": 1738,
+          "sha256": "8936b24f674a1250d999e2c2b5901374fb4240426f32bd1ae340c352a90d617d"
+        }
+      ]
+    }
+  ]
+}

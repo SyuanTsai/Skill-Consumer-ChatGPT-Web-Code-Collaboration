@@ -1,0 +1,139 @@
+{
+  "schemaVersion": 1,
+  "issue": "SYP-223",
+  "recordedAt": "2026-09-16T17:40:44+08:00",
+  "historyAuthority": "git-commit-and-central-lock",
+  "authority": {
+    "centralCandidateCommit": "117fa5c3bfa57afcfa0c5e1cfe3dfcb517e8a002",
+    "sourceCommit": "5bdffd64a37210dd96a90452a4f8260a3522b661",
+    "targetRepositoryProductionCommit": "a403abdf038a3346d775431a6908a71cc3d35a5b",
+    "candidateOnly": true,
+    "merged": false,
+    "productionClaimAllowed": false,
+    "formalProductionIssue": "SYP-221"
+  },
+  "webReceipt": {
+    "webSkillId": "6aaa5f90f2a08191a570e0c22cbc342f",
+    "sourceZipSha256": "ac07230513c0baf5c4db41b9f2e3f813dd65b23d40a53fe3ee01706f2e5e94fb",
+    "sourceContentSha256": "ba7b5430038b4f385ac21cf527bc7f82faa54f1eeed7c3650814a9e98ed74dee",
+    "installedExportZipSha256": "a9b54bc181ae22421e072346fbe7aa3661c6822dc77f67d00135306e3e58ce80",
+    "installedExportContentSha256": "435493843e0d3f5c3d4c4027da1e351e025f3c7b8d646de9b64bb5319e294544",
+    "skillMdRawMatch": true,
+    "reloadReadBackPass": true,
+    "projectionContractMatch": true,
+    "sourceFiles": [
+      {
+        "path": "SKILL.md",
+        "bytes": 3312,
+        "sha256": "8216556d4913a41358a3f8645663be5a48ada16a7cd61942e25cfe61de1f35a3"
+      },
+      {
+        "path": "agents/openai.yaml",
+        "bytes": 336,
+        "sha256": "4d4cf8d3162c27c142f7f9cdde3d50a8adcf9f2bf15302408427cfd9d96730c2"
+      }
+    ],
+    "installedFiles": [
+      {
+        "path": "SKILL.md",
+        "bytes": 3312,
+        "sha256": "8216556d4913a41358a3f8645663be5a48ada16a7cd61942e25cfe61de1f35a3"
+      },
+      {
+        "path": "agents/openai.yaml",
+        "bytes": 409,
+        "sha256": "dd5ab509200fe0234ef9951fe836f0c29c2ac8b1bab4c287c4ce1c150e1791dc"
+      },
+      {
+        "path": "assets/icon.svg",
+        "bytes": 1738,
+        "sha256": "8936b24f674a1250d999e2c2b5901374fb4240426f32bd1ae340c352a90d617d"
+      }
+    ]
+  },
+  "repositoryInspection": {
+    "immutableRevisionRead": true,
+    "targetSymbol": "Expand-ValidatedSkillsSourceArchives",
+    "productionFunctionLine": 590,
+    "adjacentTests": [
+      "UnitT10_stages_two_independent_selected_sources_and_validates_skill_content_locks",
+      "UnitT11_stages_canonical_source_with_an_explicit_runtime_target"
+    ],
+    "availableRegressionNumber": "UnitT12_",
+    "workflowExactCounts": {
+      "fullSuiteBefore": 512,
+      "acquisitionBefore": 46,
+      "expectedAfterOneTest": {
+        "fullSuite": 513,
+        "acquisition": 47
+      }
+    },
+    "rulesRead": [
+      "AGENTS.md",
+      ".codex/AGENTS.md",
+      ".codex/AI-Rules/Testing.md"
+    ],
+    "productionAuthorityFilesMustRemainUnchanged": [
+      "catalog/skills-catalog.json",
+      "catalog/skills-catalog.sources.json",
+      "catalog/skills-catalog-lock.json"
+    ]
+  },
+  "modelEvidence": {
+    "sources": [
+      "https://docs.github.com/en/copilot/reference/ai-models/supported-models",
+      "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference"
+    ],
+    "accessedDate": "2026-09-16",
+    "exactName": "Claude Haiku 4.5",
+    "cliIdentifier": "claude-haiku-4.5",
+    "officiallySupported": true,
+    "accountClientSelectableProven": false,
+    "availabilityCaveat": "Availability depends on Copilot plan, client, and organization policy."
+  },
+  "coreFlow": {
+    "preparedExpectedOutputSha256": "3cbccacec6dc25bc20381d2ee68841cc061e0c9a3e897fcabeea3011e0ea7969",
+    "preparedPromptScopeComplete": true,
+    "submitted": true,
+    "completionState": "complete",
+    "webConversation": "https://chatgpt.com/c/6aaa6201-e384-83ee-aca9-b85f69b73c9e",
+    "generatedPromptPath": "evidence/SYP-223-generated-copilot-prompt-20260916.md",
+    "generatedPromptSha256": "0b2f1a9f7b810d434379aea94f37e4dd5d10ae2c36bb436dea1779fe237dfa57",
+    "installedSkillWorkflowObserved": true,
+    "githubConnectorFixedRevisionReadsObserved": true,
+    "officialModelLookupObserved": true,
+    "outputStructureComplete": true,
+    "webRecommendedRegressionNumber": "UnitT15_",
+    "localLowestAvailableRegressionNumber": "UnitT12_",
+    "regressionNumberAssessment": "Both numbers are unused at the fixed revision and satisfy the repository's UnitT00_ naming rule; the Web recommendation is preserved verbatim.",
+    "copilotImplementationExecuted": false,
+    "targetRepositoryMutated": false
+  },
+  "stepClassification": {
+    "A_webDirect": [
+      "Loaded and followed the installed write-copilot-implementation-prompt Skill.",
+      "Read the authorized target repository through the GitHub connector at the fixed production commit.",
+      "Read repository, testing and domain rules and cited fixed-commit file links.",
+      "Looked up current official GitHub Copilot model documentation and generated the complete prompt."
+    ],
+    "B_evidenceBackedEquivalent": [
+      "ChatGPT Web reported official Copilot CLI support for the exact display name and identifier; account/client picker availability remains separately unproven."
+    ],
+    "C_safeToOmit": [
+      "Branch, commit, pull request, local shell execution and target-repository mutation were intentionally omitted because this Skill run only generates an implementation prompt."
+    ],
+    "D_unableToComplete": [
+      "The tested ChatGPT Web session did not prove that Claude Haiku 4.5 is selectable in the user's specific Copilot account/client model picker."
+    ]
+  },
+  "releaseNegative": {
+    "blocked": true,
+    "reason": "Release blocked: central authority is an unmerged candidate."
+  },
+  "boundaries": {
+    "gitAndCentralLockAreHistoryAuthority": true,
+    "chatgptWebIsProjectionReceiptOnly": true,
+    "sourcePackageCopiedIntoConsumer": false,
+    "productionCatalogPinsOrLockChanged": false
+  }
+}

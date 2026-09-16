@@ -32,6 +32,6 @@
     "sourceRevisionResolution": "central-lock-only"
   },
   "webAcceptance": {
-    "write-copilot-implementation-prompt": "not-yet-web-validated"
+    "write-copilot-implementation-prompt": "candidate-web-projection-and-fixed-revision-prompt-validated"
   }
 }
