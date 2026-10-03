@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "host": "chatgpt-web-work",
+  "skillId": "write-copilot-implementation-prompt",
+  "historyAuthority": "git-commit-and-central-lock",
+  "sourceAuthority": "central-lock-only",
+  "upload": {
+    "root": "",
+    "inventoryPathBasis": "repository-relative-source-path"
+  },
+  "projection": {
+    "root": "write-copilot-implementation-prompt",
+    "inventoryPathBasis": "skill-relative-path"
+  },
+  "loader": {
+    "kind": "local-filesystem-roundtrip",
+    "existingOutput": "refuse"
+  },
+  "readback": {
+    "root": "write-copilot-implementation-prompt",
+    "inventoryPathBasis": "skill-relative-path",
+    "source": "installed-filesystem"
+  }
+}
