@@ -256,7 +256,11 @@ function Get-CodeloadSkillFiles {
     }
     if (@($files | Where-Object { $_.path -ceq 'SKILL.md' }).Count -ne 1) { throw 'The selected source package must contain exactly one SKILL.md.' }
     if ($files.Count -eq 0) { throw 'The selected source package is empty.' }
-    return @($files.ToArray() | Sort-Object -Property path -CaseSensitive)
+    $byPath = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::Ordinal)
+    foreach ($file in $files) { $byPath.Add([string]$file.path, $file) }
+    [string[]]$orderedPaths = @($byPath.Keys)
+    [System.Array]::Sort($orderedPaths, [System.StringComparer]::Ordinal)
+    return @($orderedPaths | ForEach-Object { $byPath[$_] })
 }
 
 function Read-InstalledFileBytes {
@@ -306,7 +310,11 @@ function Invoke-LocalLoaderReadback {
         if (-not $actualPaths.Contains($expectedPath)) { throw "Local loader omitted an uploaded path: $expectedPath" }
     }
     if ($files.Count -eq 0 -or @($files | Where-Object { $_.path -ceq 'SKILL.md' }).Count -ne 1) { throw 'Local loader readback must contain exactly one SKILL.md.' }
-    return @($files.ToArray() | Sort-Object -Property path -CaseSensitive)
+    $byPath = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::Ordinal)
+    foreach ($file in $files) { $byPath.Add([string]$file.path, $file) }
+    [string[]]$orderedPaths = @($byPath.Keys)
+    [System.Array]::Sort($orderedPaths, [System.StringComparer]::Ordinal)
+    return @($orderedPaths | ForEach-Object { $byPath[$_] })
 }
 
 function Remove-OwnedStage {

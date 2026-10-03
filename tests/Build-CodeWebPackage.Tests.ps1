@@ -525,4 +525,64 @@ Describe 'Code Collaboration Web package and local loader contract' {
             $zipItem[0].sha256 | Should -Be $item.sha256
         }
     }
+
+    # Scenario: The same Unicode package is read under cultures with different collation rules.
+    # Purpose: Keep the readback inventory order stable in the generated manifest.
+    It 'UnitT111_Returns loader readback files in ordinal order across cultures' {
+        $definitions = Get-BuilderFunctionDefinitions -Names @(
+            'Get-Sha256Bytes', 'Assert-SafePortablePath', 'Read-ZipEntryBytes',
+            'Read-InstalledFileBytes', 'Invoke-LocalLoaderReadback', 'Write-DeterministicZip'
+        )
+        . ([scriptblock]::Create($definitions))
+        $files = @(
+            [pscustomobject]@{ path = 'SKILL.md'; bytes = [System.Text.Encoding]::UTF8.GetBytes('skill') }
+            [pscustomobject]@{ path = 'ä.txt'; bytes = [System.Text.Encoding]::UTF8.GetBytes('umlaut') }
+            [pscustomobject]@{ path = 'z.txt'; bytes = [System.Text.Encoding]::UTF8.GetBytes('zed') }
+        )
+        $originalCulture = [System.Threading.Thread]::CurrentThread.CurrentCulture
+        try {
+            foreach ($cultureName in @('en-US', 'sv-SE')) {
+                [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::GetCultureInfo($cultureName)
+                $archivePath = Join-Path $TestDrive ("code-loader-$cultureName-$([guid]::NewGuid().ToString('N')).zip")
+                $installRoot = Join-Path $TestDrive ("code-install-$cultureName-$([guid]::NewGuid().ToString('N'))")
+                Write-DeterministicZip -Path $archivePath -Files $files -PrefixProperty 'path'
+                $readback = @(Invoke-LocalLoaderReadback -UploadPath $archivePath -InstallRoot $installRoot -SkillId 'write-copilot-implementation-prompt')
+                @($readback | ForEach-Object path) | Should -Be @('SKILL.md', 'z.txt', 'ä.txt')
+            }
+        }
+        finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $originalCulture }
+    }
+
+    # Scenario: A pinned source archive contains Unicode paths and is read under two Windows cultures.
+    # Purpose: Keep the source inventory order stable in the package manifest.
+    It 'UnitT112_Returns source files in ordinal order across cultures' {
+        $definitions = Get-BuilderFunctionDefinitions -Names @(
+            'Get-Sha256Bytes', 'Assert-SafePortablePath', 'Read-ZipEntryBytes', 'Get-CodeloadSkillFiles'
+        )
+        . ([scriptblock]::Create($definitions))
+        $archivePath = Join-Path $TestDrive ("code-source-$([guid]::NewGuid().ToString('N')).zip")
+        $stream = [System.IO.File]::Open($archivePath, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+        try {
+            $archive = [System.IO.Compression.ZipArchive]::new($stream, [System.IO.Compression.ZipArchiveMode]::Create, $true)
+            try {
+                foreach ($name in @('ä.txt', 'z.txt', 'SKILL.md')) {
+                    $entry = $archive.CreateEntry("Fixture-abc/skills/test/$name")
+                    $destination = $entry.Open()
+                    try { $bytes = [System.Text.Encoding]::UTF8.GetBytes($name); $destination.Write($bytes, 0, $bytes.Length) }
+                    finally { $destination.Dispose() }
+                }
+            }
+            finally { $archive.Dispose() }
+        }
+        finally { $stream.Dispose() }
+        $originalCulture = [System.Threading.Thread]::CurrentThread.CurrentCulture
+        try {
+            foreach ($cultureName in @('en-US', 'sv-SE')) {
+                [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::GetCultureInfo($cultureName)
+                $sourceFiles = @(Get-CodeloadSkillFiles -ArchivePath $archivePath -RepositoryName 'Fixture' -Commit 'abc' -SourcePath 'skills/test')
+                @($sourceFiles | ForEach-Object path) | Should -Be @('SKILL.md', 'z.txt', 'ä.txt')
+            }
+        }
+        finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $originalCulture }
+    }
 }
