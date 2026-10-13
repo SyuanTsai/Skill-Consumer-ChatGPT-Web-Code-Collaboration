@@ -1,7 +1,8 @@
 #requires -Version 7.4
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName = 'CentralLock')]
 param(
-    [Parameter(Mandatory)] [string] $CentralRepositoryPath,
+    [Parameter(Mandatory, ParameterSetName = 'CentralLock')] [string] $CentralRepositoryPath,
+    [Parameter(Mandatory, ParameterSetName = 'SourceDelivery')] [string] $SourceDeliveryPath,
     [Parameter(Mandatory)] [string] $OutputDirectory,
     [string] $SelectionPath = (Join-Path $PSScriptRoot '..\catalog\group-selection.json'),
     [string] $ProjectionContractPath = (Join-Path $PSScriptRoot '..\catalog\local-projection-contract.json'),
@@ -96,7 +97,7 @@ function Assert-Properties {
 
 function Get-OptionalMapValue {
     param([object] $Map, [string] $Name)
-    if ($Map -is [System.Collections.IDictionary] -and $Map.Contains($Name)) { return $Map[$Name] }
+    if ($Map -is [System.Collections.IDictionary] -and $Map.Contains($Name)) { return ,$Map[$Name] }
     return $null
 }
 
@@ -263,6 +264,62 @@ function Get-CodeloadSkillFiles {
     return @($orderedPaths | ForEach-Object { $byPath[$_] })
 }
 
+function Get-CodeloadRootFileBytes {
+    param([string] $ArchivePath, [string] $RepositoryName, [string] $Commit, [string] $RelativePath)
+    $rootPath = "$RepositoryName-$Commit/$RelativePath"
+    $zip = [System.IO.Compression.ZipFile]::OpenRead($ArchivePath)
+    try {
+        $entries = @($zip.Entries | Where-Object { [string]$_.FullName -ceq $rootPath })
+        if ($entries.Count -ne 1) { throw "Source archive must contain exactly one '$RelativePath' file at its pinned root." }
+        return ,(Read-ZipEntryBytes -Entry $entries[0])
+    }
+    finally { $zip.Dispose() }
+}
+
+function Get-ValidatedSourceProfileMetadata {
+    param([string] $ArchivePath, [string] $RepositoryName, [string] $Commit, [string] $SourceId, [string] $SkillId, [string] $RepositoryUrl)
+    $profileBytes = Get-CodeloadRootFileBytes -ArchivePath $ArchivePath -RepositoryName $RepositoryName -Commit $Commit -RelativePath 'catalog/profiles.json'
+    $profilesDocument = Read-JsonBytes -Bytes $profileBytes -Context 'Source profiles metadata'
+    Assert-RequiredProperties -Document $profilesDocument -Required @('schemaVersion','catalogId','sources','profiles','skills') -Context 'Source profiles metadata'
+    if ([int]$profilesDocument.schemaVersion -ne 1) { throw 'Unsupported source profiles metadata schema; expected schemaVersion 1.' }
+    if ([string]$profilesDocument.catalogId -cne $SourceId) { throw 'Source profiles metadata catalogId does not match the selected source repository.' }
+    Assert-UniqueIds -Records @($profilesDocument.sources) -Context 'Source profile repositories'
+    Assert-UniqueIds -Records @($profilesDocument.profiles) -Context 'Source profiles'
+    Assert-UniqueIds -Records @($profilesDocument.skills) -Context 'Source profile Skills'
+    $profileSource = Get-UniqueRecord -Records @($profilesDocument.sources) -Id $SourceId -Context 'Source profile repository'
+    $profileRepository = Normalize-GitHubRepositoryUrl -Value $profileSource.repository -Context 'Source profile repository'
+    if ($profileRepository.normalized -cne $RepositoryUrl) { throw 'Source profile repository does not match the selected source repository.' }
+    $profileSkill = Get-UniqueRecord -Records @($profilesDocument.skills) -Id $SkillId -Context 'Source profile Skill'
+    Assert-RequiredProperties -Document $profileSkill -Required @('id','source','compatibility','dependencies','lifecycle') -Context 'Source profile Skill'
+    if ($profileSkill.source -isnot [System.Collections.IDictionary]) { throw 'Source profile Skill source mapping is missing or invalid.' }
+    Assert-RequiredProperties -Document $profileSkill.source -Required @('sourceId','path') -Context 'Source profile Skill source mapping'
+    if ([string]$profileSkill.source.sourceId -cne $SourceId -or [string]$profileSkill.source.path -cne "skills/$SkillId") {
+        throw 'Source profile Skill repository or path does not match the selected package.'
+    }
+    if ($profileSkill.lifecycle -isnot [System.Collections.IDictionary] -or [string]$profileSkill.lifecycle.status -cne 'active') {
+        throw 'Source profile Skill lifecycle must be active.'
+    }
+    if ($profileSkill.compatibility -isnot [System.Collections.IDictionary]) { throw 'Source profile Skill compatibility metadata is missing or invalid.' }
+    $platforms = $profileSkill.compatibility.platforms
+    if ($platforms -isnot [System.Collections.IList] -or @($platforms).Count -eq 0 -or @($platforms | Where-Object { [string]$_ -ceq 'windows' }).Count -eq 0) {
+        throw 'Source profile Skill must declare Windows platform compatibility.'
+    }
+    foreach ($propertyName in @('shells','requiredCapabilities','anyOfCapabilities')) {
+        $values = Get-OptionalMapValue -Map $profileSkill.compatibility -Name $propertyName
+        if ($values -isnot [System.Collections.IList] -or @($values).Count -ne 0) {
+            throw "Source profile Skill has unsupported non-empty or missing compatibility '$propertyName'."
+        }
+    }
+    if ($profileSkill.dependencies -isnot [System.Collections.IList] -or @($profileSkill.dependencies).Count -ne 0) {
+        throw 'Source profile Skill dependencies must be empty.'
+    }
+    return [ordered]@{
+        catalogId = [string]$profilesDocument.catalogId
+        source = $profileSource
+        skill = $profileSkill
+    }
+}
+
 function Read-InstalledFileBytes {
     param([Parameter(Mandatory)] [string] $Path)
     return ,[System.IO.File]::ReadAllBytes($Path)
@@ -331,10 +388,12 @@ function Remove-OwnedStage {
 
 $selectionFullPath = [System.IO.Path]::GetFullPath($SelectionPath)
 $contractFullPath = [System.IO.Path]::GetFullPath($ProjectionContractPath)
-$centralFullPath = [System.IO.Path]::GetFullPath($CentralRepositoryPath)
+$centralFullPath = if ($PSCmdlet.ParameterSetName -eq 'CentralLock') { [System.IO.Path]::GetFullPath($CentralRepositoryPath) } else { $null }
+$sourceDeliveryFullPath = if ($PSCmdlet.ParameterSetName -eq 'SourceDelivery') { [System.IO.Path]::GetFullPath($SourceDeliveryPath) } else { $null }
 if (-not (Test-Path -LiteralPath $selectionFullPath -PathType Leaf)) { throw 'Group selection file is missing.' }
 if (-not (Test-Path -LiteralPath $contractFullPath -PathType Leaf)) { throw 'Local projection contract file is missing.' }
-if (-not (Test-Path -LiteralPath $centralFullPath -PathType Container)) { throw 'Central repository path is missing.' }
+if ($PSCmdlet.ParameterSetName -eq 'CentralLock' -and -not (Test-Path -LiteralPath $centralFullPath -PathType Container)) { throw 'Central repository path is missing.' }
+if ($PSCmdlet.ParameterSetName -eq 'SourceDelivery' -and -not (Test-Path -LiteralPath $sourceDeliveryFullPath -PathType Leaf)) { throw 'Source delivery file is missing.' }
 
 $selection = Read-JsonBytes -Bytes ([System.IO.File]::ReadAllBytes($selectionFullPath)) -Context 'Group selection'
 $contract = Read-JsonBytes -Bytes ([System.IO.File]::ReadAllBytes($contractFullPath)) -Context 'Local projection contract'
@@ -346,7 +405,9 @@ if ([int]$selection.schemaVersion -ne 1) { throw "Unsupported group selection sc
 if ([int]$contract.schemaVersion -ne 1) { throw "Unsupported local projection contract schemaVersion '$($contract.schemaVersion)'." }
 if ([string]$selection.consumerId -cne 'chatgpt-web-code-collaboration') { throw 'Group selection consumerId does not match this repository.' }
 if ([string]$contract.host -cne 'chatgpt-web-work' -or [string]$contract.skillId -cne 'write-copilot-implementation-prompt') { throw 'Local projection contract does not match the Code Collaboration Web consumer.' }
-if ([string]$contract.historyAuthority -cne 'git-commit-and-central-lock' -or [string]$contract.sourceAuthority -cne 'central-lock-only') { throw 'Local projection must use Git history and resolve its source pin from the central Lock only.' }
+if (([string]$contract.historyAuthority -cne 'git-commit-and-central-lock' -or [string]$contract.sourceAuthority -cne 'central-lock-only') -and ([string]$contract.historyAuthority -cne 'git-commit-and-selection-manifest' -or [string]$contract.sourceAuthority -cne 'central-lock-or-source-delivery')) {
+    throw 'Local projection source authority must be central-lock-only or the declared central-lock-or-source-delivery contract.'
+}
 if ([string]$contract.upload.root -cne '' -or [string]$contract.upload.inventoryPathBasis -cne 'repository-relative-source-path' -or [string]$contract.projection.root -cne 'write-copilot-implementation-prompt' -or [string]$contract.projection.inventoryPathBasis -cne 'skill-relative-path' -or [string]$contract.readback.root -cne 'write-copilot-implementation-prompt' -or [string]$contract.readback.inventoryPathBasis -cne 'skill-relative-path' -or [string]$contract.readback.source -cne 'installed-filesystem') {
     throw 'Local projection inventory roots or path bases do not match the package contract.'
 }
@@ -357,14 +418,21 @@ $skillId = [string]$allowlist[0]
 if ([string]$contract.skillId -cne $skillId) { throw 'Local projection Skill ID differs from the consumer allowlist.' }
 $sourceId = [string]$selection.source.id
 $sourceUrl = Normalize-GitHubRepositoryUrl -Value $selection.source.repository -Context 'Consumer source repository'
+$conditionalDependencies = [System.Collections.Generic.List[object]]::new()
 $authorityUrl = Normalize-GitHubRepositoryUrl -Value $selection.authority.repository -Context 'Central authority repository'
 Assert-FullCommit -Value $selection.authority.commit -Context 'Central authority commit'
 if ([string]$selection.authority.catalogPath -cne 'catalog/skills-catalog.json' -or [string]$selection.authority.sourcePinsPath -cne 'catalog/skills-catalog.sources.json' -or [string]$selection.authority.lockPath -cne 'catalog/skills-catalog-lock.json') {
     throw 'Central authority paths do not match the canonical Catalog, source pins, and Lock.'
 }
-if ([string]$selection.packageOwnership.sourcePathPattern -cne 'skills/<skill-id>' -or [bool]$selection.packageOwnership.consumerMayCopySkillPackage -or [string]$selection.packageOwnership.sourceRevisionResolution -cne 'central-lock-only') {
-    throw 'Package ownership must keep the canonical Skill source and resolve its revision from the central Lock only.'
+$contractUsesDualAuthority = [string]$contract.sourceAuthority -ceq 'central-lock-or-source-delivery'
+$expectedRevisionResolution = if ($contractUsesDualAuthority) { 'central-lock-or-source-delivery' } else { 'central-lock-only' }
+if ([string]$selection.packageOwnership.sourcePathPattern -cne 'skills/<skill-id>' -or [bool]$selection.packageOwnership.consumerMayCopySkillPackage -or [string]$selection.packageOwnership.sourceRevisionResolution -cne $expectedRevisionResolution) {
+    throw 'Package ownership must keep the canonical Skill source and use a supported immutable source revision authority.'
 }
+if ($PSCmdlet.ParameterSetName -eq 'SourceDelivery' -and -not $contractUsesDualAuthority) {
+    throw 'Source delivery mode requires the central-lock-or-source-delivery projection contract.'
+}
+if ($PSCmdlet.ParameterSetName -eq 'CentralLock') {
 $origin = Invoke-GitText -RepositoryPath $centralFullPath -Arguments @('remote', 'get-url', 'origin')
 $originUrl = Normalize-GitHubRepositoryUrl -Value $origin -Context 'Central repository origin' -AllowGitSsh
 if ($originUrl.normalized -cne $authorityUrl.normalized) { throw 'The central repository origin does not match the selected authority.' }
@@ -413,7 +481,6 @@ Assert-SafePortablePath -Value $sourcePath -Context 'Central Lock Skill source p
 if ($sourcePath -cne "skills/$skillId") { throw 'Selected Skill source path is not the canonical source root.' }
 Assert-Sha256 -Value $lockSkill.contentSha256 -Context 'Central Lock Skill content hash'
 
-$conditionalDependencies = [System.Collections.Generic.List[object]]::new()
 foreach ($dependency in @($catalogSkill.dependencies)) {
     $dependencyId = [string]$dependency.skillId
     if ([string]::IsNullOrWhiteSpace($dependencyId)) { throw 'Selected Skill contains a dependency with no stable ID.' }
@@ -435,7 +502,35 @@ foreach ($dependency in @($catalogSkill.dependencies)) {
 }
 
 $repository = $sourceUrlFromLock
+$sourceRepositoryForManifest = [string]$sourceLock.repository
 $sourceCommit = [string]$sourceLock.resolvedCommit
+$expectedSourceArchiveHash = [string]$sourceLock.archiveSha256
+$expectedSourceContentHash = [string]$lockSkill.contentSha256
+$sourceVersion = [string]$sourceLock.resolvedVersion
+$sourceMetadata = $null
+}
+else {
+    $delivery = Read-JsonBytes -Bytes ([System.IO.File]::ReadAllBytes($sourceDeliveryFullPath)) -Context 'Source delivery'
+    Assert-Properties -Document $delivery -Allowed @('schemaVersion','repository','commit','skillId','sourcePath','archiveSha256','contentSha256') -Context 'Source delivery'
+    Assert-RequiredProperties -Document $delivery -Required @('schemaVersion','repository','commit','skillId','sourcePath','archiveSha256','contentSha256') -Context 'Source delivery'
+    if ([int]$delivery.schemaVersion -ne 1) { throw "Unsupported source delivery schemaVersion '$($delivery.schemaVersion)'." }
+    $deliveryRepository = Normalize-GitHubRepositoryUrl -Value $delivery.repository -Context 'Source delivery repository'
+    if ($deliveryRepository.normalized -cne $sourceUrl.normalized) { throw 'Source delivery repository does not match the selected source repository.' }
+    if ([string]$delivery.skillId -cne $skillId) { throw 'Source delivery Skill ID does not match the consumer allowlist.' }
+    Assert-FullCommit -Value $delivery.commit -Context 'Source delivery commit'
+    $sourceCommit = [string]$delivery.commit
+    $sourcePath = [string]$delivery.sourcePath
+    Assert-SafePortablePath -Value $sourcePath -Context 'Source delivery Skill path'
+    if ($sourcePath -cne "skills/$skillId") { throw 'Source delivery path is not the canonical selected Skill path.' }
+    Assert-Sha256 -Value $delivery.archiveSha256 -Context 'Source delivery archive hash'
+    Assert-Sha256 -Value $delivery.contentSha256 -Context 'Source delivery content hash'
+    $expectedSourceArchiveHash = [string]$delivery.archiveSha256
+    $expectedSourceContentHash = [string]$delivery.contentSha256
+    $repository = $sourceUrl
+    $sourceRepositoryForManifest = [string]$delivery.repository
+    $sourceVersion = $null
+    $sourceMetadata = $null
+}
 $archiveUrl = "https://codeload.github.com/$($repository.owner)/$($repository.name)/zip/$sourceCommit"
 $outputFullPath = [System.IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path -LiteralPath $outputFullPath) { throw 'Output directory already exists; refusing to overwrite existing or private data.' }
@@ -451,11 +546,14 @@ try {
     if ([string]::IsNullOrWhiteSpace($SourceArchivePath)) { Invoke-WebRequest -Uri $archiveUrl -OutFile $archiveFullPath }
     if (-not (Test-Path -LiteralPath $archiveFullPath -PathType Leaf)) { throw 'Pinned source codeload archive is missing.' }
     $archiveHash = Get-Sha256File $archiveFullPath
-    if ($archiveHash -cne [string]$sourceLock.archiveSha256) { throw 'Pinned source archive hash does not match the central Lock.' }
+    if ($archiveHash -cne $expectedSourceArchiveHash) { throw 'Source archive hash does not match the selected immutable source authority.' }
     $sourceFiles = @(Get-CodeloadSkillFiles -ArchivePath $archiveFullPath -RepositoryName $repository.name -Commit $sourceCommit -SourcePath $sourcePath)
     $sourceInventory = @($sourceFiles | ForEach-Object { [ordered]@{ path = [string]$_.repositoryPath; bytes = [long]$_.byteLength; sha256 = [string]$_.sha256 } })
     $sourceContentHash = Get-InventoryHash -Files $sourceInventory -PathProperty 'path'
-    if ($sourceContentHash -cne [string]$lockSkill.contentSha256) { throw 'Pinned source content hash does not match the central Lock.' }
+    if ($sourceContentHash -cne $expectedSourceContentHash) { throw 'Source content hash does not match the selected immutable source authority.' }
+    if ($PSCmdlet.ParameterSetName -eq 'SourceDelivery') {
+        $sourceMetadata = Get-ValidatedSourceProfileMetadata -ArchivePath $archiveFullPath -RepositoryName $repository.name -Commit $sourceCommit -SourceId $sourceId -SkillId $skillId -RepositoryUrl $sourceUrl.normalized
+    }
     if ([string]::IsNullOrWhiteSpace($SourceArchivePath)) { [System.IO.File]::Delete($archiveFullPath) }
 
     $uploadFiles = @($sourceFiles | ForEach-Object { [pscustomobject]@{ path = [string]$_.path; bytes = [byte[]]$_.bytes; byteLength = [long]$_.byteLength; sha256 = [string]$_.sha256 } })
@@ -486,8 +584,11 @@ try {
     $manifest = [ordered]@{
         schemaVersion = 1
         consumerId = [string]$selection.consumerId
+        selectionMode = if ($PSCmdlet.ParameterSetName -eq 'SourceDelivery') { 'source-delivery' } else { 'central-lock' }
         allowlistedSkills = @($skillId)
-        centralAuthority = [ordered]@{
+    }
+    if ($PSCmdlet.ParameterSetName -eq 'CentralLock') {
+        $manifest['centralAuthority'] = [ordered]@{
             repository = [string]$selection.authority.repository
             commit = [string]$selection.authority.commit
             catalogId = [string]$catalog.catalogId
@@ -495,18 +596,20 @@ try {
             sourcePinsSha256 = Get-Sha256Bytes $pinsBytes
             lockSha256 = Get-Sha256Bytes $lockBytes
         }
-        source = [ordered]@{
-            id = $sourceId
-            repository = [string]$sourceLock.repository
-            commit = $sourceCommit
-            version = [string]$sourceLock.resolvedVersion
-            path = $sourcePath
-            archiveUrl = $archiveUrl
-            archiveSha256 = $archiveHash
-            contentSha256 = $sourceContentHash
-            inventory = $sourceInventory
-        }
-        projection = [ordered]@{
+    }
+    $manifest['source'] = [ordered]@{
+        id = $sourceId
+        repository = $sourceRepositoryForManifest
+        commit = $sourceCommit
+        path = $sourcePath
+        archiveUrl = $archiveUrl
+        archiveSha256 = $archiveHash
+        contentSha256 = $sourceContentHash
+        inventory = $sourceInventory
+    }
+    if ($PSCmdlet.ParameterSetName -eq 'CentralLock') { $manifest['source']['version'] = $sourceVersion }
+    if ($null -ne $sourceMetadata) { $manifest['sourceMetadata'] = $sourceMetadata }
+    $manifest['projection'] = [ordered]@{
             contractPath = 'catalog/local-projection-contract.json'
             contractSha256 = Get-Sha256File $contractFullPath
             host = [string]$contract.host
@@ -517,8 +620,8 @@ try {
             inventory = $projectionInventory
             uploadArtifact = 'upload.zip'
             uploadArtifactSha256 = Get-Sha256File $uploadPath
-        }
-        loaderReadback = [ordered]@{
+    }
+    $manifest['loaderReadback'] = [ordered]@{
             kind = [string]$contract.loader.kind
             status = 'passed'
             readbackRoot = "$skillId/"
@@ -526,11 +629,10 @@ try {
             inventory = $readbackInventory
             artifact = 'readback.zip'
             artifactSha256 = Get-Sha256File $readbackPath
-        }
-        liveWebUploadExportVerified = $false
-        conditionalDependencies = @($conditionalDependencies.ToArray())
-        outputPolicy = [ordered]@{ existingDirectory = 'refused'; failure = 'no-final-output'; successfulInstallRoot = 'temporary-and-removed' }
     }
+    $manifest['liveWebUploadExportVerified'] = $false
+    $manifest['conditionalDependencies'] = @($conditionalDependencies.ToArray())
+    $manifest['outputPolicy'] = [ordered]@{ existingDirectory = 'refused'; failure = 'no-final-output'; successfulInstallRoot = 'temporary-and-removed' }
     $manifestJson = ($manifest | ConvertTo-Json -Depth 20) + "`n"
     [System.IO.File]::WriteAllText((Join-Path $stagePath 'package-manifest.json'), $manifestJson, [System.Text.UTF8Encoding]::new($false))
     if (Test-Path -LiteralPath $outputFullPath) { throw 'Output directory appeared during packaging; refusing to overwrite it.' }

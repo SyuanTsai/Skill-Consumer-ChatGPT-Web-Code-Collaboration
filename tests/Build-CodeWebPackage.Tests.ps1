@@ -96,7 +96,23 @@ Describe 'Code Collaboration Web package and local loader contract' {
                 [string[]] $DuplicateArchivePaths = @(),
                 [switch] $AddSymlink,
                 [switch] $SshCentralOrigin,
-                [switch] $WrongCentralOrigin
+                [switch] $WrongCentralOrigin,
+                [switch] $SourceDeliveryContract,
+                [switch] $WrongDeliveryRepository,
+                [switch] $WrongDeliveryCommit,
+                [switch] $WrongDeliverySkillId,
+                [switch] $WrongDeliveryPath,
+                [switch] $WrongDeliveryArchiveHash,
+                [switch] $WrongDeliveryContentHash,
+                [switch] $UnknownDeliverySchema,
+                [switch] $InactiveSourceSkill,
+                [switch] $NonWindowsSourceSkill,
+                [switch] $SourceSkillDependency,
+                [switch] $SourceSkillShell,
+                [switch] $SourceSkillCapability,
+                [switch] $WrongProfileRepository,
+                [switch] $DuplicateProfileSkill,
+                [switch] $MissingSourceProfiles
             )
 
             $root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
@@ -104,6 +120,7 @@ Describe 'Code Collaboration Web package and local loader contract' {
             $consumer = Join-Path $root 'consumer'
             $central = Join-Path $root 'central'
             $sourceArchive = Join-Path $root 'source.zip'
+            $deliveryPath = Join-Path $root 'source-delivery.json'
             $sourceCommit = '0b18e7f02d90e03c3b7b7b3268a5c18a206a761d'
             $sourceId = 'code-collaboration'
             $skillId = 'write-copilot-implementation-prompt'
@@ -118,11 +135,51 @@ Describe 'Code Collaboration Web package and local loader contract' {
                 'assets/icon.svg' = [System.Text.Encoding]::UTF8.GetBytes('<svg xmlns="http://www.w3.org/2000/svg"/>')
             }
             foreach ($path in $ExtraArchivePaths) { $files[$path] = [System.Text.Encoding]::UTF8.GetBytes("Fixture bytes for $path`n") }
+            $profileDependencies = @()
+            if ($SourceSkillDependency) { $profileDependencies = @([ordered]@{ skillId = 'capture-private-course-knowledge'; type = 'recommended' }) }
+            $sourcePlatforms = [string[]]@('windows')
+            if ($NonWindowsSourceSkill) { $sourcePlatforms = [string[]]@('linux') }
+            $sourceShells = @()
+            if ($SourceSkillShell) { $sourceShells = @('pwsh') }
+            $sourceCapabilities = @()
+            if ($SourceSkillCapability) { $sourceCapabilities = @('network') }
+            $sourceSkill = [ordered]@{
+                id = $skillId
+                group = $sourceId
+                source = [ordered]@{ sourceId = $sourceId; path = $sourcePath }
+                profiles = @('copilot')
+                compatibility = [ordered]@{
+                    platforms = $sourcePlatforms
+                    shells = $sourceShells
+                    requiredCapabilities = @()
+                    anyOfCapabilities = $sourceCapabilities
+                }
+                dependencies = $profileDependencies
+                lifecycle = [ordered]@{ status = $(if ($InactiveSourceSkill) { 'deprecated' } else { 'active' }); aliases = @() }
+            }
+            $sourceSkills = @($sourceSkill)
+            if ($DuplicateProfileSkill) { $sourceSkills += $sourceSkill }
+            $profileRepository = if ($WrongProfileRepository) { 'https://github.com/example/Elsewhere.git' } else { $sourceRepository }
+            $sourceProfiles = [ordered]@{
+                schemaVersion = 1
+                catalogId = $sourceId
+                sources = @([ordered]@{ id = $sourceId; repository = $profileRepository })
+                profiles = @([ordered]@{ id = 'copilot'; description = 'Fixture'; default = $false; includes = @($skillId); excludes = @() })
+                skills = $sourceSkills
+            }
+            $sourceProfilesJson = ($sourceProfiles | ConvertTo-Json -Depth 20) + [Environment]::NewLine
+            $sourceProfilesBytes = [System.Text.UTF8Encoding]::new($false).GetBytes($sourceProfilesJson)
             Add-Type -AssemblyName System.IO.Compression
             $file = [System.IO.File]::Open($sourceArchive, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
             try {
                 $zip = [System.IO.Compression.ZipArchive]::new($file, [System.IO.Compression.ZipArchiveMode]::Create, $true)
                 try {
+                    if (-not $MissingSourceProfiles) {
+                        $entry = $zip.CreateEntry("$repositoryName-$sourceCommit/catalog/profiles.json", [System.IO.Compression.CompressionLevel]::Optimal)
+                        $entry.LastWriteTime = [DateTimeOffset]::new(2026, 1, 1, 0, 0, 0, [TimeSpan]::Zero)
+                        $stream = $entry.Open()
+                        try { $stream.Write($sourceProfilesBytes, 0, $sourceProfilesBytes.Length) } finally { $stream.Dispose() }
+                    }
                     foreach ($path in $files.Keys) {
                         if ($MissingSkillMarkdown -and [string]$path -ceq 'SKILL.md') { continue }
                         $entry = $zip.CreateEntry("$repositoryName-$sourceCommit/$sourcePath/$path", [System.IO.Compression.CompressionLevel]::Optimal)
@@ -160,6 +217,18 @@ Describe 'Code Collaboration Web package and local loader contract' {
             if ($StaleContentHash) { $contentHash = '0' * 64 }
             $archiveHash = (Get-FileHash -LiteralPath $sourceArchive -Algorithm SHA256).Hash.ToLowerInvariant()
             if ($WrongArchiveHash) { $archiveHash = '0' * 64 }
+            $deliveryArchiveHash = if ($WrongDeliveryArchiveHash) { '0' * 64 } else { (Get-FileHash -LiteralPath $sourceArchive -Algorithm SHA256).Hash.ToLowerInvariant() }
+            $deliveryContentHash = if ($WrongDeliveryContentHash) { '0' * 64 } else { $contentHash }
+            $delivery = [ordered]@{
+                schemaVersion = if ($UnknownDeliverySchema) { 99 } else { 1 }
+                repository = if ($WrongDeliveryRepository) { 'https://github.com/example/Elsewhere.git' } else { $sourceRepository }
+                commit = if ($WrongDeliveryCommit) { '1' * 40 } else { $sourceCommit }
+                skillId = if ($WrongDeliverySkillId) { 'capture-private-course-knowledge' } else { $skillId }
+                sourcePath = if ($WrongDeliveryPath) { 'skills/capture-private-course-knowledge' } else { $sourcePath }
+                archiveSha256 = $deliveryArchiveHash
+                contentSha256 = $deliveryContentHash
+            }
+            Write-TestJson $deliveryPath $delivery
 
             $dependencyList = @()
             if ($MissingDependency) {
@@ -234,14 +303,18 @@ Describe 'Code Collaboration Web package and local loader contract' {
                     sourcePinsPath = 'catalog/skills-catalog.sources.json'
                     lockPath = 'catalog/skills-catalog-lock.json'
                 }
-                packageOwnership = [ordered]@{ sourcePathPattern = 'skills/<skill-id>'; consumerMayCopySkillPackage = $false; sourceRevisionResolution = 'central-lock-only' }
+                packageOwnership = [ordered]@{
+                    sourcePathPattern = 'skills/<skill-id>'
+                    consumerMayCopySkillPackage = $false
+                    sourceRevisionResolution = $(if ($SourceDeliveryContract) { 'central-lock-or-source-delivery' } else { 'central-lock-only' })
+                }
             }
             $contract = [ordered]@{
                 schemaVersion = 1
                 host = 'chatgpt-web-work'
                 skillId = $skillId
-                historyAuthority = 'git-commit-and-central-lock'
-                sourceAuthority = 'central-lock-only'
+                historyAuthority = $(if ($SourceDeliveryContract) { 'git-commit-and-selection-manifest' } else { 'git-commit-and-central-lock' })
+                sourceAuthority = $(if ($SourceDeliveryContract) { 'central-lock-or-source-delivery' } else { 'central-lock-only' })
                 upload = [ordered]@{ root = ''; inventoryPathBasis = 'repository-relative-source-path' }
                 projection = [ordered]@{ root = $skillId; inventoryPathBasis = 'skill-relative-path' }
                 loader = [ordered]@{ kind = 'local-filesystem-roundtrip'; existingOutput = 'refuse' }
@@ -249,18 +322,21 @@ Describe 'Code Collaboration Web package and local loader contract' {
             }
             Write-TestJson (Join-Path $consumer 'catalog/group-selection.json') $selection
             Write-TestJson (Join-Path $consumer 'catalog/local-projection-contract.json') $contract
-            return [pscustomobject]@{ root = $root; consumer = $consumer; central = $central; archive = $sourceArchive; centralCommit = $centralCommit; sourceCommit = $sourceCommit; sourcePath = $sourcePath; skillId = $skillId; contentHash = $contentHash }
+            return [pscustomobject]@{ root = $root; consumer = $consumer; central = $central; archive = $sourceArchive; delivery = $deliveryPath; centralCommit = $centralCommit; sourceCommit = $sourceCommit; sourcePath = $sourcePath; sourceRepository = $sourceRepository; skillId = $skillId; contentHash = $contentHash }
         }
 
         function Invoke-CodeBuilder {
-            param([Parameter(Mandatory)] [object] $Fixture, [Parameter(Mandatory)] [string] $OutputDirectory)
+            param([Parameter(Mandatory)] [object] $Fixture, [Parameter(Mandatory)] [string] $OutputDirectory, [switch] $SourceDelivery)
             $builderPath = $script:BuilderPath
             if (Test-Path -LiteralPath $script:BuilderPath -PathType Leaf) {
                 $builderPath = Join-Path $Fixture.consumer 'scripts/build-code-web-package.ps1'
                 New-Item -ItemType Directory -Path (Split-Path -Parent $builderPath) -Force | Out-Null
                 Copy-Item -LiteralPath $script:BuilderPath -Destination $builderPath -Force
             }
-            $arguments = @('-NoLogo', '-NoProfile', '-File', $builderPath, '-CentralRepositoryPath', $Fixture.central, '-OutputDirectory', $OutputDirectory, '-SourceArchivePath', $Fixture.archive)
+            $arguments = @('-NoLogo', '-NoProfile', '-File', $builderPath)
+            if ($SourceDelivery) { $arguments += @('-SourceDeliveryPath', $Fixture.delivery) }
+            else { $arguments += @('-CentralRepositoryPath', $Fixture.central) }
+            $arguments += @('-OutputDirectory', $OutputDirectory, '-SourceArchivePath', $Fixture.archive)
             $output = @(& $script:PwshPath @arguments 2>&1)
             return [pscustomobject]@{ exitCode = $LASTEXITCODE; output = ($output -join "`n") }
         }
@@ -310,6 +386,111 @@ Describe 'Code Collaboration Web package and local loader contract' {
             $matched[0].bytes | Should -Be $item.bytes
             $matched[0].sha256 | Should -Be $item.sha256
         }
+    }
+
+    # Scenario: A direct source delivery is requested while the repository still declares the legacy central-Lock-only contract.
+    # Purpose: Require an explicit contract update instead of silently treating a delivery file as another pin or falling back to central state.
+    It 'UnitT14_Requires the dual-authority contract for source delivery mode' {
+        $fixture = New-CodeFixture
+        $output = Join-Path $fixture.root 'output'
+        $result = Invoke-CodeBuilder -Fixture $fixture -OutputDirectory $output -SourceDelivery
+        $result.exitCode | Should -Not -Be 0
+        $result.output | Should -Match 'requires the central-lock-or-source-delivery projection contract'
+        Test-Path -LiteralPath $output | Should -BeFalse
+    }
+
+    # Scenario: The selected source revision and its profile metadata are supplied by one immutable delivery input, without a central checkout.
+    # Purpose: Allow a normally delivered source Skill to be packaged before a central bulk Lock update while preserving local readback evidence.
+    It 'UnitT15_Builds a package from a validated source delivery' {
+        $fixture = New-CodeFixture -SourceDeliveryContract
+        $output = Join-Path $fixture.root 'output'
+        $result = Invoke-CodeBuilder -Fixture $fixture -OutputDirectory $output -SourceDelivery
+        $result.exitCode | Should -Be 0 -Because $result.output
+        $manifest = Get-Content -Raw -LiteralPath (Join-Path $output 'package-manifest.json') | ConvertFrom-Json
+        $manifest.selectionMode | Should -Be 'source-delivery'
+        $manifest.PSObject.Properties.Name | Should -Not -Contain 'centralAuthority'
+        $manifest.source.repository | Should -Be $fixture.sourceRepository
+        $manifest.source.commit | Should -Be $fixture.sourceCommit
+        $manifest.source.path | Should -Be $fixture.sourcePath
+        $manifest.source.archiveSha256 | Should -Be (Get-FileHash -LiteralPath $fixture.archive -Algorithm SHA256).Hash.ToLowerInvariant()
+        $manifest.source.contentSha256 | Should -Be $fixture.contentHash
+        $manifest.sourceMetadata.skill.lifecycle.status | Should -Be 'active'
+        $manifest.sourceMetadata.skill.compatibility.platforms | Should -Be @('windows')
+        $manifest.sourceMetadata.skill.dependencies | Should -Be @()
+        $manifest.conditionalDependencies | Should -Be @()
+        $manifest.loaderReadback.status | Should -Be 'passed'
+        $manifest.projection.inventorySha256 | Should -Be $manifest.loaderReadback.inventorySha256
+        $manifest.liveWebUploadExportVerified | Should -BeFalse
+    }
+
+    # Scenario: The delivery input identifies a different repository, commit, Skill, path, or schema than the selected consumer projection.
+    # Purpose: Prevent source identity ambiguity or path substitution from creating a package.
+    It 'UnitT16_Fails closed on source delivery identity mismatches' {
+        $cases = @(
+            [pscustomobject]@{ fixture = New-CodeFixture -SourceDeliveryContract -WrongDeliveryRepository; expected = 'repository' },
+            [pscustomobject]@{ fixture = New-CodeFixture -SourceDeliveryContract -WrongDeliveryCommit; expected = 'pinned root|commit' },
+            [pscustomobject]@{ fixture = New-CodeFixture -SourceDeliveryContract -WrongDeliverySkillId; expected = 'allowlist|selected Skill' },
+            [pscustomobject]@{ fixture = New-CodeFixture -SourceDeliveryContract -WrongDeliveryPath; expected = 'path' },
+            [pscustomobject]@{ fixture = New-CodeFixture -SourceDeliveryContract -UnknownDeliverySchema; expected = 'schema' }
+        )
+        foreach ($case in $cases) {
+            $output = Join-Path $case.fixture.root 'output'
+            $result = Invoke-CodeBuilder -Fixture $case.fixture -OutputDirectory $output -SourceDelivery
+            $result.exitCode | Should -Not -Be 0
+            $result.output | Should -Match $case.expected
+            Test-Path -LiteralPath $output | Should -BeFalse
+        }
+    }
+
+    # Scenario: The delivered archive or the selected Skill inventory differs from its supplied SHA-256.
+    # Purpose: Reject corrupted or substituted package bytes before emitting final artifacts.
+    It 'UnitT17_Fails closed on source delivery archive or content hash mismatch' {
+        $cases = @(
+            [pscustomobject]@{ fixture = New-CodeFixture -SourceDeliveryContract -WrongDeliveryArchiveHash; expected = 'archive hash' },
+            [pscustomobject]@{ fixture = New-CodeFixture -SourceDeliveryContract -WrongDeliveryContentHash; expected = 'content hash' }
+        )
+        foreach ($case in $cases) {
+            $output = Join-Path $case.fixture.root 'output'
+            $result = Invoke-CodeBuilder -Fixture $case.fixture -OutputDirectory $output -SourceDelivery
+            $result.exitCode | Should -Not -Be 0
+            $result.output | Should -Match $case.expected
+            Test-Path -LiteralPath $output | Should -BeFalse
+        }
+    }
+
+    # Scenario: The archive profile does not identify one active Windows-compatible, dependency-free source Skill.
+    # Purpose: Keep package applicability tied to metadata in the same immutable source archive.
+    It 'UnitT18_Fails closed on source archive metadata mismatch' {
+        $cases = @(
+            [pscustomobject]@{ fixture = New-CodeFixture -SourceDeliveryContract -InactiveSourceSkill; expected = 'active|lifecycle' },
+            [pscustomobject]@{ fixture = New-CodeFixture -SourceDeliveryContract -NonWindowsSourceSkill; expected = 'Windows|platform' },
+            [pscustomobject]@{ fixture = New-CodeFixture -SourceDeliveryContract -SourceSkillDependency; expected = 'dependenc' },
+            [pscustomobject]@{ fixture = New-CodeFixture -SourceDeliveryContract -SourceSkillShell; expected = 'shells' },
+            [pscustomobject]@{ fixture = New-CodeFixture -SourceDeliveryContract -SourceSkillCapability; expected = 'anyOfCapabilities' },
+            [pscustomobject]@{ fixture = New-CodeFixture -SourceDeliveryContract -WrongProfileRepository; expected = 'repository' },
+            [pscustomobject]@{ fixture = New-CodeFixture -SourceDeliveryContract -DuplicateProfileSkill; expected = 'uniquely|duplicate' },
+            [pscustomobject]@{ fixture = New-CodeFixture -SourceDeliveryContract -MissingSourceProfiles; expected = 'profiles|metadata' }
+        )
+        foreach ($case in $cases) {
+            $output = Join-Path $case.fixture.root 'output'
+            $result = Invoke-CodeBuilder -Fixture $case.fixture -OutputDirectory $output -SourceDelivery
+            $result.exitCode | Should -Not -Be 0
+            $result.output | Should -Match $case.expected
+            Test-Path -LiteralPath $output | Should -BeFalse
+        }
+    }
+
+    # Scenario: The updated projection contract is paired with the retained central-Lock command path.
+    # Purpose: Preserve legacy source resolution without treating the central baseline as the direct source delivery authority.
+    It 'UnitT19_Preserves legacy central-Lock mode with the dual-authority contract' {
+        $fixture = New-CodeFixture -SourceDeliveryContract
+        $output = Join-Path $fixture.root 'output'
+        $result = Invoke-CodeBuilder -Fixture $fixture -OutputDirectory $output
+        $result.exitCode | Should -Be 0 -Because $result.output
+        $manifest = Get-Content -Raw -LiteralPath (Join-Path $output 'package-manifest.json') | ConvertFrom-Json
+        $manifest.selectionMode | Should -Be 'central-lock'
+        $manifest.centralAuthority.commit | Should -Be $fixture.centralCommit
+        $manifest.source.commit | Should -Be $fixture.sourceCommit
     }
 
     # Scenario: The selected source content differs from the content hash in the merged Lock.
