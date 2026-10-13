@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "host": "chatgpt-web-work",
   "skillId": "write-copilot-implementation-prompt",
-  "historyAuthority": "git-commit-and-central-lock",
-  "sourceAuthority": "central-lock-only",
+  "historyAuthority": "git-commit-and-selection-manifest",
+  "sourceAuthority": "central-lock-or-source-delivery",
   "upload": {
     "root": "",
     "inventoryPathBasis": "repository-relative-source-path"

@@ -18,6 +18,6 @@
   "packageOwnership": {
     "sourcePathPattern": "skills/<skill-id>",
     "consumerMayCopySkillPackage": false,
-    "sourceRevisionResolution": "central-lock-only"
+    "sourceRevisionResolution": "central-lock-or-source-delivery"
   }
 }
